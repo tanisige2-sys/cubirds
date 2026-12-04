@@ -252,8 +252,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
+      let html;
+      try { html = fs.readFileSync(INDEX); }
+      catch (_) { html = fs.readFileSync(path.join(__dirname, 'index.html')); }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(fs.readFileSync(INDEX));
+      return res.end(html);
     }
     if (req.method === 'GET' && url.pathname === '/events') {
       const room = rooms.get((url.searchParams.get('code') || '').toUpperCase());
