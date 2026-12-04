@@ -226,9 +226,12 @@ function broadcast(room) {
 // ---- HTTP ----
 const INDEX = path.join(__dirname, 'public', 'index.html');
 function sendJson(res, code, obj) {
+  if (res.headersSent || res.writableEnded) return;
   const body = JSON.stringify(obj);
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
-  res.end(body);
+  try {
+    res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(body);
+  } catch (_) {}
 }
 function readBody(req) {
   return new Promise(resolve => {
@@ -322,7 +325,7 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(404); res.end('not found');
   } catch (e) {
     console.error(e);
-    sendJson(res, 500, { error: 'サーバーエラー' });
+    try { sendJson(res, 500, { error: 'サーバーエラー' }); } catch (_) {}
   }
 });
 
