@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>キューバーズ オンライン</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; margin: 0; padding: 12px; background: #1d2733; color: #eef; }
+  h1 { font-size: 20px; margin: 4px 0 12px; }
+  h2 { font-size: 16px; margin: 14px 0 6px; }
+  button { font-size: 15px; padding: 8px 14px; margin: 3px; border: 0; border-radius: 8px; background: #4a7dd4; color: #fff; cursor: pointer; }
+  button:disabled { background: #556; cursor: default; }
+  button.sub { background: #5b6b7f; }
+  button.sel { outline: 3px solid #ffe27a; }
+  input { font-size: 16px; padding: 8px; margin: 3px; border-radius: 6px; border: 1px solid #889; width: 200px; }
+  .card { display: inline-flex; flex-direction: column; align-items: center; justify-content: center;
+          min-width: 58px; padding: 6px 4px; margin: 2px; border-radius: 8px; color: #14202e;
+          font-weight: bold; font-size: 12px; text-align: center; line-height: 1.25; }
+  .card small { font-weight: normal; font-size: 10px; }
+  .row { display: flex; align-items: center; flex-wrap: wrap; background: #27384c; border-radius: 10px; padding: 6px; margin: 6px 0; }
+  .rowlabel { width: 100%; font-size: 12px; color: #aebfd4; }
+  .placebtn { min-width: 44px; }
+  .hand { background: #27384c; border-radius: 10px; padding: 8px; }
+  .handgroup { display: inline-block; margin: 4px; text-align: center; }
+  .panel { background: #27384c; border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+  .turn { color: #ffe27a; font-weight: bold; }
+  #log { font-size: 12px; color: #bcd; max-height: 130px; overflow-y: auto; white-space: pre-line; }
+  .err { color: #ff9a9a; min-height: 20px; }
+  .hidden { display: none; }
+  code.code { font-size: 28px; letter-spacing: 4px; background: #111; padding: 4px 14px; border-radius: 8px; }
+  @media (max-width: 600px) { .card { min-width: 50px; font-size: 11px; } }
+</style>
+</head>
+<body>
+<h1>🐦 キューバーズ オンライン</h1>
+<div class="err" id="err"></div>
+
+<!-- ロビー -->
+<div id="lobby">
+  <p>名前を入れて、ルームを作るか、コードで参加してください（ログイン不要）。</p>
+  <input id="name" placeholder="あなたの名前" maxlength="16"><br>
+  <button id="btnCreate">ルームを作る</button>
+  <p>
+    <input id="joinCode" placeholder="ルームコード（4文字）" maxlength="4" style="text-transform:uppercase">
+    <button id="btnJoin">参加する</button>
+  </p>
+</div>
+
+<!-- 待合室 -->
+<div id="waiting" class="hidden">
+  <p>ルームコード： <code class="code" id="roomCode"></code></p>
+  <p>このコードを一緒に遊ぶ人に伝えてください。</p>
+  <h2>参加者</h2>
+  <ul id="playerList"></ul>
+  <button id="btnStart" class="hidden">ゲーム開始（ホスト）</button>
+  <p id="waitMsg">ホストの開始を待っています…</p>
+</div>
+
+<!-- 対戦画面 -->
+<div id="game" class="hidden">
+  <div class="panel" id="status"></div>
+  <div id="players"></div>
+  <h2>場のカード（4列）</h2>
+  <div id="rows"></div>
+  <h2>あなたの手札</h2>
+  <div class="hand" id="myHand"></div>
+  <div id="actions" style="margin-top:10px"></div>
+  <h2>ログ</h2>
+  <div class="panel"><div id="log"></div></div>
+  <button class="sub" id="btnLeave">退出する</button>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+let code = localStorage.getItem('cubirds_code') || '';
+let token = localStorage.getItem('cubirds_token') || '';
+let state = null;
+let sel = { species: null, row: null, side: null };
+let es = null;
+
+function showErr(m) { $('err').textContent = m || ''; }
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || 'エラーが発生しました');
+  return j;
+}
+async function act(body) {
+  showErr('');
+  try { await post('/api/action', { code, token, ...body }); }
+  catch (e) { showErr(e.message); }
+}
+
+$('btnCreate').onclick = async () => {
+  showErr('');
+  try {
+    const j = await post('/api/create', { name: $('name').value });
+    save(j); connect();
+  } catch (e) { showErr(e.message); }
+};
+$('btnJoin').onclick = async () => {
+  showErr('');
+  try {
+    const j = await post('/api/join', { name: $('name').value, code: $('joinCode').value.trim() });
+    save(j); connect();
+  } catch (e) { showErr(e.message); }
+};
+$('btnStart').onclick = async () => {
+  showErr('');
+  try { await post('/api/start', { code, token }); } catch (e) { showErr(e.message); }
+};
+$('btnLeave').onclick = () => {
+  localStorage.removeItem('cubirds_code'); localStorage.removeItem('cubirds_token');
+  if (es) es.close();
+  location.reload();
+};
+function save(j) {
+  code = j.code; token = j.token;
+  localStorage.setItem('cubirds_code', code);
+  localStorage.setItem('cubirds_token', token);
+}
+
+function connect() {
+  if (es) es.close();
+  es = new EventSource(`/events?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`);
+  es.onmessage = e => { state = JSON.parse(e.data); render(); };
+  es.onerror = () => { /* EventSource は自動再接続します */ };
+}
+
+function spOf(id) { return state.species.find(s => s.id === id); }
+function cardHtml(id, extra = '') {
+  const s = spOf(id);
+  return `<span class="card" style="background:${s.color}">${s.name}<small>群れ ${s.small}/${s.large}</small>${extra}</span>`;
+}
+function counts(arr) { const m = {}; for (const x of arr) m[x] = (m[x] || 0) + 1; return m; }
+
+function render() {
+  if (!state) return;
+  $('lobby').classList.add('hidden');
+  const me = state.players.find(p => p.isYou);
+  if (state.status === 'lobby') {
+    $('waiting').classList.remove('hidden');
+    $('game').classList.add('hidden');
+    $('roomCode').textContent = state.code;
+    $('playerList').innerHTML = state.players.map(p => `<li>${p.name}${p.isHost ? '（ホスト）' : ''}${p.isYou ? '（あなた）' : ''}</li>`).join('');
+    const isHost = me && state.players[0] && me.isHost;
+    $('btnStart').classList.toggle('hidden', !isHost);
+    $('waitMsg').textContent = isHost ? '2人以上そろったら開始できます' : 'ホストの開始を待っています…';
+    return;
+  }
+  $('waiting').classList.add('hidden');
+  $('game').classList.remove('hidden');
+
+  const turnP = state.players[state.turn];
+  $('status').innerHTML =
+    `山札 ${state.deckCount} 枚 ／ 捨て札 ${state.discardCount} 枚<br>` +
+    (state.status === 'finished'
+      ? `<span class="turn">🏆 ${state.winner} の勝利！</span>`
+      : `現在の手番： <span class="turn">${turnP.name}</span>${turnP.isYou ? '（あなた）' : ''} ／ フェーズ： ${{place:'配置', draw:'2枚引くか選択', flock:'群れ公開か終了'}[state.phase]}`);
+
+  $('players').innerHTML = state.players.map(p => {
+    const cc = counts(p.collection);
+    const col = Object.entries(cc).map(([id, n]) => `${cardHtml(id)}×${n}`).join(' ') || 'なし';
+    return `<div class="panel"><b>${p.name}</b>${p.isTurn ? ' <span class="turn">◀ 手番</span>' : ''}<br>
+      手札 ${p.handCount} 枚<br>コレクション： ${col}</div>`;
+  }).join('');
+
+  const myTurn = turnP && turnP.isYou && state.status === 'playing';
+  $('rows').innerHTML = state.rows.map((row, i) => {
+    const canPlace = myTurn && state.phase === 'place' && sel.species;
+    return `<div class="row"><span class="rowlabel">列 ${i + 1}</span>
+      <button class="placebtn" data-row="${i}" data-side="left" ${canPlace ? '' : 'disabled'}>◀ 左に置く</button>
+      ${row.map(c => cardHtml(c)).join('')}
+      <button class="placebtn" data-row="${i}" data-side="right" ${canPlace ? '' : 'disabled'}>右に置く ▶</button></div>`;
+  }).join('');
+  document.querySelectorAll('.placebtn').forEach(b => b.onclick = () => {
+    act({ type: 'place', species: sel.species, row: Number(b.dataset.row), side: b.dataset.side });
+    sel = { species: null, row: null, side: null };
+  });
+
+  // 自分の手札（種類ごとにまとめる）
+  const hc = counts(me ? me.hand || [] : []);
+  $('myHand').innerHTML = Object.entries(hc).map(([id, n]) => {
+    const s = spOf(id);
+    const selected = sel.species === id;
+    return `<span class="handgroup">${cardHtml(id, `<small>×${n} 枚</small>`)}<br>
+      <button data-sp="${id}" class="spbtn ${selected ? 'sel' : ''}" ${myTurn && state.phase === 'place' ? '' : 'disabled'}>${selected ? '選択中' : 'これを置く'}</button></span>`;
+  }).join('') || '手札がありません';
+  document.querySelectorAll('.spbtn').forEach(b => b.onclick = () => { sel.species = b.dataset.sp; render(); });
+
+  // アクション
+  let html = '';
+  if (myTurn && state.phase === 'draw') {
+    html = `<p>何も挟めませんでした。山札から2枚引きますか？</p>
+      <button id="aDraw">2枚引く</button><button id="aSkip" class="sub">引かない</button>`;
+  } else if (myTurn && state.phase === 'flock') {
+    const opts = Object.entries(hc).filter(([id, n]) => n >= spOf(id).small)
+      .map(([id, n]) => `<button data-flock="${id}" class="flockbtn">${spOf(id).name} の群れを公開（${n}枚）</button>`).join('');
+    html = `<p>群れを公開できます（任意・1種類まで）。</p>${opts}<button id="aEnd" class="sub">公開せず手番終了</button>`;
+  } else if (myTurn && state.phase === 'place') {
+    html = `<p>手札から鳥を1種類選んで、置きたい列の「左に置く／右に置く」を押してください（その種類は全て置きます）。</p>`;
+  } else if (state.status === 'playing') {
+    html = `<p>${turnP.name} の手番です。待っていてください。</p>`;
+  }
+  $('actions').innerHTML = html;
+  if ($('aDraw')) $('aDraw').onclick = () => act({ type: 'draw', take: true });
+  if ($('aSkip')) $('aSkip').onclick = () => act({ type: 'draw', take: false });
+  if ($('aEnd')) $('aEnd').onclick = () => act({ type: 'endTurn' });
+  document.querySelectorAll('.flockbtn').forEach(b => b.onclick = () => act({ type: 'flock', species: b.dataset.flock }));
+
+  $('log').textContent = state.log.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+// 保存済みトークンがあれば自動で再接続（同じ席に戻ります）
+if (code && token) {
+  fetch(`/api/state?code=${encodeURIComponent(code)}&token=${encodeURIComponent(token)}`)
+    .then(r => { if (r.ok) connect(); else { localStorage.removeItem('cubirds_code'); localStorage.removeItem('cubirds_token'); } })
+    .catch(() => {});
+}
+</script>
+</body>
+</html>
